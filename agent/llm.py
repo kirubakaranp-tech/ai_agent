@@ -1,5 +1,4 @@
 import os
-from types import SimpleNamespace
 
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -8,29 +7,40 @@ load_dotenv()
 
 MODEL = os.getenv("OPENAI_MODEL", "openai/gpt-oss-120b")
 
-_client = None
+
+def short_text(text):
+    text = " ".join(text.split())
+    if len(text) > 150:
+        text = text[:150] + "..."
+    return text
 
 
-def get_client():
-    global _client
-    if _client is None:
-        _client = OpenAI()
-    return _client
-
-
-def chat(messages, tools):
-    response = get_client().chat.completions.create(
+def ask_llm(messages, tools):
+    client = OpenAI()
+    response = client.chat.completions.create(
         model=MODEL,
         messages=messages,
         tools=tools,
-        tool_choice="auto",
         temperature=0,
     )
     message = response.choices[0].message
-    usage = getattr(response, "usage", None)
-    return SimpleNamespace(
-        content=message.content,
-        tool_calls=message.tool_calls,
-        reasoning=getattr(message, "reasoning", None),
-        tokens=usage.total_tokens if usage else None,
-    )
+
+    tool_calls = []
+    if message.tool_calls:
+        for call in message.tool_calls:
+            tool_calls.append({"id": call.id, "name": call.function.name, "arguments": call.function.arguments})
+
+    thought = message.content or ""
+    if thought == "" and getattr(message, "reasoning", None):
+        thought = message.reasoning
+
+    tokens = 0
+    if response.usage:
+        tokens = response.usage.total_tokens
+
+    return {
+        "text": message.content or "",
+        "thought": short_text(thought),
+        "tool_calls": tool_calls,
+        "tokens": tokens,
+    }
