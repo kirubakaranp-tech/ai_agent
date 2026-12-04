@@ -207,6 +207,50 @@ also inside the observation, is masked, and the real values never reach the disk
   It should find 0.
 - **`save_trail`** writes the trail of the email run to `results/audit_trail.txt` for the submission.
 
+## safety/: risk levels
+
+Some tools are dangerous. Reading a customer is harmless, but deleting a customer or sending money can
+not be undone. So every tool gets a risk level, and `execute_tool` decides what may happen.
+
+### safety/tools.py
+
+8 mock tools that work on small dictionaries and lists instead of a real database:
+`search_customer` and `read_invoice` only read, `update_phone` and `create_ticket` change something,
+and `delete_customer`, `send_email`, `refund_payment` and `export_report` delete data or send something
+out of the company. **`starting_customers()`** gives a fresh copy of the customer data (the tests use it
+to start clean every time).
+
+### safety/registry.py
+
+**`REGISTRY`** is like the one in `agent/registry.py`, but every tool now has a `risk` field and a
+`reason` (why it got that level). **`make_schema(description, arguments)`** builds the schema from a
+small dictionary like `{"customer_id": "string"}`, so it does not have to be written out 8 times.
+
+| Risk | Meaning | What `execute_tool` does |
+|---|---|---|
+| READ | only reads | runs it at once |
+| WRITE | changes something that can be changed back | runs it, then calls `notify` |
+| DELETE_SEND | deletes, or sends something out (email, money, data) | refuses unless `approved=True` |
+
+**`execute_tool(name, args, approved=False)`** checks in this order:
+
+1. Is the tool known? Is `args` a dictionary?
+2. Does the tool have a valid risk level? If not, it is blocked. A tool nobody classified is treated as
+   dangerous, not as safe (least privilege: give a tool only the freedom it needs).
+3. Are all required arguments there?
+4. DELETE_SEND and `approved` is not exactly `True`: the call is written to the log as BLOCKED and the
+   tool function is never called. `approved` must be the Python value `True`, so `"yes"` does not count,
+   and an `"approved"` key inside the LLM's arguments does not count either. Only our code can approve.
+5. Run the tool. For WRITE, `notify` adds a message to `notifications` (the "message" to the team),
+   writes it to `logs/risk_log.txt` (the "log") and prints it.
+
+**`write_log(text)`** adds one line with the time to `logs/risk_log.txt`. It uses `mask` from
+`agent/audit.py`, so email addresses are hidden in this log too.
+
+**`classification_table()`** builds the table of the 8 tools, and **`main()`** prints it, saves it to
+`results/risk_classification.md` and shows a READ, a WRITE, two blocked DELETE_SEND calls and one
+approved call.
+
 ## tests/
 
 - **`fake_llm.py`** has functions that act like the LLM, so tests never call Groq and always give
@@ -222,6 +266,9 @@ also inside the observation, is masked, and the real values never reach the disk
 - **`test_parallel.py`**: 3 s vs 1 s (with a 0.1 s delay so the tests are fast), gather with an error,
   retry and success, giving up after 2 retries, and the blocked third retry.
 - **`test_audit.py`**: masking, the JSON line, the order of a trail, tokens, and the 3-run demo.
+- **`test_risk_levels.py`**: every tool has a risk level, the 8 tools have the right level, READ runs,
+  WRITE runs and notifies, and every DELETE_SEND tool is not executed without approval. A *spy*
+  function takes the place of the real tool and records every call; the test checks it was never called.
 
 Run one test file with `python -m pytest tests/test_loop.py`, or one test with
 `python -m pytest -k zoho`.
@@ -237,6 +284,7 @@ Run one test file with `python -m pytest tests/test_loop.py`, or one test with
 | change what the LLM is told | `SYSTEM_PROMPT` in `loop.py` |
 | use another model | `OPENAI_MODEL` in `.env` |
 | hide another kind of secret | add one more `re.sub` line in `mask()` in `audit.py` |
+| change the risk level of a tool | `risk` of that tool in `safety/registry.py` |
 
 ## How to find a bug
 
