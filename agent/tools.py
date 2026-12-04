@@ -17,6 +17,12 @@ COMPANIES = {
         "employees": 180,
         "founded": 2017,
     },
+    "zoho": {
+        "name": "Zoho Corporation",
+        "industry": "Business software",
+        "headquarters": "Chennai",
+        "employees": 18000,
+    },
     "globex logistics": {
         "name": "Globex Logistics",
         "industry": "Warehousing and transport",
