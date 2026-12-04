@@ -1,6 +1,7 @@
 import json
 import sys
 
+from agent.audit import log_step, new_run_id
 from agent.registry import execute_tool, get_tool_schemas
 
 MAX_ITERATIONS = 8
@@ -73,8 +74,25 @@ def assistant_entry(message):
     }
 
 
-def finish(status, steps, iterations, answer=None, reason=""):
-    return {"status": status, "answer": answer, "reason": reason, "steps": steps, "iterations": iterations}
+def finish(status, steps, iterations, answer=None, reason="", run_id=None):
+    return {"status": status, "answer": answer, "reason": reason, "steps": steps, "iterations": iterations,
+            "run_id": run_id}
+
+
+def call_llm(llm, messages, tools, run_id, step):
+    try:
+        return llm(messages, tools)
+    except Exception as problem:
+        log_step(run_id, step, "(the LLM call failed)", "llm_error", {}, {"error": str(problem)})
+        raise
+
+
+def log_end(run_id, steps, status, reason, answer=None, tokens=0):
+    observation = {"status": status, "reason": reason}
+    if answer is not None:
+        observation["answer"] = answer
+    action = "final_answer" if status == "final_answer" else "stop"
+    log_step(run_id, len(steps) + 1, "(end of run)", action, {}, observation, tokens)
 
 
 def run_agent(task, llm=None, max_iterations=MAX_ITERATIONS, show=print):
@@ -85,24 +103,33 @@ def run_agent(task, llm=None, max_iterations=MAX_ITERATIONS, show=print):
     tools = get_tool_schemas()
     steps = []
     iterations = 0
+    run_id = new_run_id()
+    tool_names = [tool["function"]["name"] for tool in tools]
+    log_step(run_id, 0, "(start of run)", "start", {"task": task}, {"tools": tool_names})
     show(f"Task: {task}")
 
     while iterations < max_iterations:
         iterations += 1
-        message = llm(messages, tools)
+        message = call_llm(llm, messages, tools, run_id, len(steps) + 1)
+        tokens = getattr(message, "tokens", None)
 
         if not message.tool_calls:
             answer = " ".join((message.content or "").split()) or "(empty answer)"
             show(f"Final answer: {answer}")
-            return finish("final_answer", steps, iterations, answer, "the LLM gave a final answer")
+            reason = "the LLM gave a final answer"
+            log_end(run_id, steps, "final_answer", reason, answer, tokens)
+            return finish("final_answer", steps, iterations, answer, reason, run_id)
 
         messages.append(assistant_entry(message))
         thought = get_thought(message)
-        for call in message.tool_calls:
+        for number, call in enumerate(message.tool_calls):
             args = parse_arguments(call.function.arguments)
             observation = execute_tool(call.function.name, args if args is not None else call.function.arguments)
             action = describe_action(call.function.name, args, call.function.arguments)
             steps.append({"thought": thought, "action": action, "observation": observation})
+            log_step(run_id, len(steps), thought, call.function.name,
+                     args if args is not None else call.function.arguments, observation,
+                     tokens if number == 0 else 0)
             show(f"Step {len(steps)}")
             show(f"  Thought: {thought}")
             show(f"  Action: {action}")
@@ -112,11 +139,13 @@ def run_agent(task, llm=None, max_iterations=MAX_ITERATIONS, show=print):
             if is_terminal(observation):
                 reason = f"{call.function.name} returned a terminal signal ({observation.get('error', 'terminal')})"
                 show(f"Stopped: {reason}.")
-                return finish("terminal_signal", steps, iterations, reason=reason)
+                log_end(run_id, steps, "terminal_signal", reason)
+                return finish("terminal_signal", steps, iterations, reason=reason, run_id=run_id)
 
     reason = f"reached MAX_ITERATIONS ({max_iterations}) without a final answer"
     show(f"Stopped safely: {reason}.")
-    return finish("max_iterations", steps, iterations, reason=reason)
+    log_end(run_id, steps, "max_iterations", reason)
+    return finish("max_iterations", steps, iterations, reason=reason, run_id=run_id)
 
 
 def print_summary(result):

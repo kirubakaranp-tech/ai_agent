@@ -3,7 +3,7 @@
 Course project: AI Agents + Multi-Step Workflows. Task 1 is the tool registry: one place that holds
 every tool, its schema for the LLM and whether a person must approve it. Task 2 is the agent loop that
 uses it, with three ways to stop. Task 3 runs tools in parallel with asyncio and lets the agent
-recover from a failing tool.
+recover from a failing tool. Task 4 writes every step to an audit log with sensitive values masked.
 
 ## Task 1: Tool registry
 
@@ -204,6 +204,74 @@ The demo uses seed 3, so the first `get_weather` call fails and the retry succee
 run. `--random` drops the seed. With the real LLM the tool numbers depend on the order in which the
 model asks for the tools.
 
+## Task 4: Audit log
+
+```
+python -m agent.audit                 runs the 3 Task 2 tasks with the real LLM and checks the log
+python -m agent.audit --offline       the same with the scripted LLM (no token counts)
+python -m agent.audit list            every run in the log
+python -m agent.audit show <run_id>   the full trail of one run, in order
+```
+
+The submission, a printed trail of one run, is saved to `results/audit_trail.txt`.
+
+### The log (`logs/audit_log.jsonl`)
+
+One JSON object per line, with this schema:
+
+| Field | What |
+|---|---|
+| `run_id` | `run-20261204-120501-8f552e`: date, time and 6 random characters, new for every run |
+| `timestamp` | UTC time of the step |
+| `step` | 0 = start (the task), 1..n = tool steps, last = final answer or stop |
+| `thought` | The LLM's short sentence before the tool call |
+| `action` | Tool name, or `start`, `final_answer`, `stop`, `llm_error` |
+| `action_input` | The arguments as an object |
+| `observation` | The full tool result, the final answer or the stop reason |
+| `tokens` | Tokens of the LLM call (prompt + completion) |
+
+JSONL means every step is one `append` to the end of the file, a step that is written stays written
+even if the program crashes later, and the file is easy to read line by line or load into pandas.
+
+### log_step and the loops
+
+`log_step(run_id, step, thought, action, action_input, observation, tokens)` masks the values, adds the
+timestamp and appends the line. Both loops (`run_agent` from Task 2 and `run_agent_async` from Task 3)
+call it at the start, after every tool call, and at the end (final answer, limit or terminal signal).
+A failed LLM call is logged as `llm_error` before the error is raised, so even a crash leaves a trace.
+
+When one LLM reply asks for two tools, the tokens go on the first of the two steps and the second gets
+0, so the tokens of a run add up to what the LLM really used.
+
+### Checking that every step is stored
+
+`verify_run` reads the log back and checks that a run has exactly start + one record per step + end,
+numbered 0..n with no gap. The demo runs the 3 tasks (final answer, limit, approval) and prints:
+
+```
+zoho      run-...  final_answer     4/4 records stored (start + 2 steps + end) -> OK
+stuck     run-...  max_iterations   10/10 records stored (start + 8 steps + end) -> OK
+approval  run-...  terminal_signal  4/4 records stored (start + 2 steps + end) -> OK
+Every step stored: yes
+Raw email addresses or API keys in the log: 0
+```
+
+### Masking
+
+`mask()` goes through every string, also inside dicts and lists, before anything is written:
+
+| Value | In the log |
+|---|---|
+| `priya@example.com` | `p***@example.com` |
+| The `OPENAI_API_KEY` from `.env`, anywhere in a text | `gsk_****` |
+| Anything that looks like a key: `gsk_...`, `sk-...`, `pk_...`, `ghp_...` | first 4 characters + `****` |
+| `Bearer <token>` | `Bearer ****` |
+| A field called `api_key`, `password`, `secret`, `authorization` or `access_token` | `****` |
+
+The first letter and the domain of an email stay, so a reader can still tell `priya@` and `arun@` mails
+apart and see the company, without the full address. After the run, `find_leaks` searches the whole
+file for any full email address or key that got through.
+
 ## Decisions
 
 - **`calculate` never uses `eval`.** The expression is parsed with Python's `ast` module and only
@@ -232,6 +300,11 @@ model asks for the tools.
 - **The retry limit is checked by the code, not only by the prompt,** so an LLM that ignores the
   instruction still cannot call a failing tool forever. MAX_ITERATIONS is still the last safety net.
 - **The LLM call runs in `asyncio.to_thread`,** so the sync Groq client does not block the event loop.
+- **Masking happens inside `log_step`,** so no caller can forget it, and the raw value never reaches the
+  disk. The masking is one-way: the log cannot be used to recover an address or a key.
+- **The start and the end are logged as steps too,** so a trail always shows the task and why the run
+  stopped, and a run with a missing end record is visibly unfinished.
+- **`logs/` is not committed** (it grows with every run); the one-run trail in `results/` is.
 
 ## Setup (Windows)
 
@@ -250,12 +323,15 @@ Put your Groq key in `OPENAI_API_KEY` in `.env`. Task 1 and the offline mode nee
 python -m pytest
 ```
 
-67 tests: each tool, the unsafe calculator inputs, the registry shape, the schemas, unknown tools,
+87 tests: each tool, the unsafe calculator inputs, the registry shape, the schemas, unknown tools,
 missing / extra / wrong arguments, JSON arguments, approval, and for the loop: the Zoho task, the limit,
 both terminal signals, bad tool calls, two tool calls in one reply, the messages sent back to the LLM
 a failed LLM call, and for Task 3: the timing (with a 0.1 s delay so the tests are fast), gather with
 an exception, the retry book, recovery after one failure, giving up after 2 retries, a blocked call over
-the limit, and a crash in one of three parallel tools. No test calls the real LLM.
+the limit, and a crash in one of three parallel tools, and for Task 4: masking, the JSONL schema, the order of a trail,
+every step of the 3 runs stored, tokens per LLM call, a failed LLM call with the key masked, the async
+loop, a missing step and a leaked value being detected. No test calls the real LLM. The tests write the
+log to a temporary folder.
 
 ## Project structure
 
@@ -268,12 +344,17 @@ ai-agent/
 │   ├── loop.py         run_agent: the loop, the 3 stops, Thought / Action / Observation
 │   ├── async_tools.py  3 async tools (1 second each), get_weather fails at random
 │   ├── parallel.py     sequential vs parallel, gather, run_agent_async with retries
+│   ├── audit.py        log_step, masking, get_run, verify_run, the 3-task demo
 │   └── scripted_llm.py scripted LLMs for the offline mode and the tests
 ├── tests/
 │   ├── test_tools.py
 │   ├── test_registry.py
 │   ├── test_loop.py
-│   └── test_parallel.py
+│   ├── test_parallel.py
+│   ├── test_audit.py
+│   └── conftest.py     the audit log goes to a temporary folder in every test
+├── logs/               audit_log.jsonl (not committed)
+├── results/            audit_trail.txt, the printed trail of one run
 ├── requirements.txt
 ├── .env.example
 └── pyproject.toml

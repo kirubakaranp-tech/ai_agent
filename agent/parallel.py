@@ -6,8 +6,9 @@ from contextlib import contextmanager
 
 from agent import async_tools
 from agent.async_tools import execute_tool_async
-from agent.loop import (MAX_ITERATIONS, SYSTEM_PROMPT, assistant_entry, describe_action, finish, get_thought,
-                        is_terminal, parse_arguments, short)
+from agent.audit import log_step, new_run_id
+from agent.loop import (MAX_ITERATIONS, SYSTEM_PROMPT, assistant_entry, call_llm, describe_action, finish,
+                        get_thought, is_terminal, log_end, parse_arguments, short)
 from agent.registry import error, get_tool_schemas
 
 MAX_RETRIES = 2
@@ -173,11 +174,15 @@ async def run_agent_async(task, llm=None, max_iterations=MAX_ITERATIONS, show=pr
     book = RetryBook()
     steps = []
     iterations = 0
+    run_id = new_run_id()
+    log_step(run_id, 0, "(start of run)", "start", {"task": task},
+             {"tools": [tool["function"]["name"] for tool in tools]})
     show(f"Task: {task}")
 
     while iterations < max_iterations:
         iterations += 1
-        message = await asyncio.to_thread(llm, messages, tools)
+        message = await asyncio.to_thread(call_llm, llm, messages, tools, run_id, len(steps) + 1)
+        tokens = getattr(message, "tokens", None)
 
         if not message.tool_calls:
             answer = " ".join((message.content or "").split()) or "(empty answer)"
@@ -185,17 +190,21 @@ async def run_agent_async(task, llm=None, max_iterations=MAX_ITERATIONS, show=pr
                 if failed:
                     book.note(name, "LLM answered without it")
             show(f"Final answer: {answer}")
-            return {**finish("final_answer", steps, iterations, answer, "the LLM gave a final answer"),
-                    "recovery": book.lines()}
+            reason = "the LLM gave a final answer"
+            log_end(run_id, steps, "final_answer", reason, answer, tokens)
+            return {**finish("final_answer", steps, iterations, answer, reason, run_id), "recovery": book.lines()}
 
         messages.append(assistant_entry(message))
         thought = get_thought(message)
         show(f"Thought: {thought}")
         batch = await run_batch(message.tool_calls, book, show)
-        for call, args, retry, observation in batch:
+        for number, (call, args, retry, observation) in enumerate(batch):
             action = describe_action(call.function.name, args, call.function.arguments)
             label = f" (retry {retry})" if retry else ""
             steps.append({"thought": thought, "action": action, "observation": observation, "retry": retry})
+            log_step(run_id, len(steps), thought, call.function.name,
+                     args if args is not None else call.function.arguments, observation,
+                     tokens if number == 0 else 0)
             show(f"Step {len(steps)}")
             show(f"  Action: {action}{label}")
             show(f"  Observation: {short(observation)}")
@@ -205,11 +214,15 @@ async def run_agent_async(task, llm=None, max_iterations=MAX_ITERATIONS, show=pr
         if terminal:
             reason = f"a tool returned a terminal signal ({terminal[0].get('error', 'terminal')})"
             show(f"Stopped: {reason}.")
-            return {**finish("terminal_signal", steps, iterations, reason=reason), "recovery": book.lines()}
+            log_end(run_id, steps, "terminal_signal", reason)
+            return {**finish("terminal_signal", steps, iterations, reason=reason, run_id=run_id),
+                    "recovery": book.lines()}
 
     reason = f"reached MAX_ITERATIONS ({max_iterations}) without a final answer"
     show(f"Stopped safely: {reason}.")
-    return {**finish("max_iterations", steps, iterations, reason=reason), "recovery": book.lines()}
+    log_end(run_id, steps, "max_iterations", reason)
+    return {**finish("max_iterations", steps, iterations, reason=reason, run_id=run_id),
+            "recovery": book.lines()}
 
 
 def run_demo_agent(llm, rate, seed):
