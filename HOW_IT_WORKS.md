@@ -251,6 +251,51 @@ small dictionary like `{"customer_id": "string"}`, so it does not have to be wri
 `results/risk_classification.md` and shows a READ, a WRITE, two blocked DELETE_SEND calls and one
 approved call.
 
+## safety/: approval flow (pause and resume)
+
+A DELETE_SEND tool never runs by itself. Instead the agent stops and waits for a person.
+
+### safety/pending.py: the two tables
+
+SQLite comes with Python and keeps everything in one file, `data/agent.db`.
+
+- `pending_actions`: one row per action that waits for a person: `id`, `run_id`, `tool`, `args` (as
+  JSON text), `tool_call_id`, `status` (PENDING, APPROVED or REJECTED), `created_at`, `decided_at` and
+  `result`.
+- `runs`: the whole conversation (`messages`) of a run and its status (PAUSED, DONE, STOPPED), so the
+  run can go on later, even after the program was closed.
+
+**`connect()`** opens the file and creates the tables if they are missing. **`add_action`**,
+**`get_action`**, **`list_actions`** and **`decide`** work on `pending_actions`; **`save_run`** and
+**`load_run`** work on `runs`. Values go into the SQL with `?`, never pasted into the SQL text.
+
+### safety/agent.py: the agent that can pause
+
+- **`start_run(task)`** starts a new conversation and calls `continue_run`.
+- **`continue_run(run_id, task, messages, llm)`** is the normal agent loop. When `execute_tool` answers
+  "approval required", it saves a PENDING row, saves the messages with status PAUSED and *returns*.
+  The tool result for that call is not in the messages yet; that is the gap the reviewer fills.
+- **`resume_run(action)`** loads the saved messages, adds the missing tool result and calls
+  `continue_run` again:
+  - approved: the real result of the tool
+  - rejected: `{"rejected": true, "message": "Email not sent (rejected by reviewer)"}`. The system
+    prompt tells the LLM to answer with that message.
+- **`call_text`** builds `send_email(to=a@x.com, body=...)` for printing.
+
+### safety/api.py: the reviewer's endpoints (FastAPI)
+
+- `GET /pending-actions` lists the waiting actions (`?status=ALL` lists every action).
+- `POST /pending-actions/{id}/approve` runs the tool with `approved=True`, stores the result, marks
+  the row APPROVED and resumes the run.
+- `POST /pending-actions/{id}/reject` marks the row REJECTED and resumes the run.
+- **`get_open_action`** gives 404 for an unknown id and 409 when the action was already decided, so an
+  email can never be sent twice by approving twice.
+
+### safety/approval_demo.py
+
+Runs the email task twice through the real endpoints (with FastAPI's `TestClient`, so no server is
+needed): once approved, once rejected.
+
 ## tests/
 
 - **`fake_llm.py`** has functions that act like the LLM, so tests never call Groq and always give
@@ -269,6 +314,9 @@ approved call.
 - **`test_risk_levels.py`**: every tool has a risk level, the 8 tools have the right level, READ runs,
   WRITE runs and notifies, and every DELETE_SEND tool is not executed without approval. A *spy*
   function takes the place of the real tool and records every call; the test checks it was never called.
+- **`test_approval_flow.py`**: the run pauses with a PENDING row, `GET /pending-actions` lists it,
+  approve sends the email and the run ends, reject sends nothing and the agent says it was rejected,
+  a second decision gives 409, and the LLM is not called while the run waits.
 
 Run one test file with `python -m pytest tests/test_loop.py`, or one test with
 `python -m pytest -k zoho`.

@@ -87,3 +87,14 @@ def parallel_llm(messages, tools):
     else:
         answer = answer + " The weather tool kept failing."
     return answer_reply(answer)
+
+
+def customer_email_llm(messages, tools):
+    history = tool_history(messages)
+    if len(history) == 0:
+        return tool_reply(messages, "I will send the email.",
+                          [("send_email", {"to": "a@x.com", "body": "Your refund has been processed."})])
+    result = history[-1][1]
+    if result.get("rejected"):
+        return answer_reply(result["message"])
+    return answer_reply("Email sent to a@x.com.")

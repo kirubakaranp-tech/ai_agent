@@ -80,6 +80,21 @@ REGISTRY = {
 }
 
 
+def get_tool_schemas():
+    schemas = []
+    for name in REGISTRY:
+        tool = REGISTRY[name]
+        schemas.append({
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": tool["schema"]["description"],
+                "parameters": tool["schema"]["parameters"],
+            },
+        })
+    return schemas
+
+
 def write_log(text):
     os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)
     with open(LOG_FILE, "a", encoding="utf-8") as file:

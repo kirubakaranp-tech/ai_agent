@@ -20,6 +20,7 @@ Add your Groq API key in `.env`.
 - Task 3 - Parallel calls and retries: `python -m agent.parallel`
 - Task 4 - Audit log: `python -m agent.audit_demo`
 - Risk levels: `python -m safety.registry`
+- Approval flow: `python -m safety.approval_demo`
 
 ## Risk levels
 
@@ -30,6 +31,20 @@ Add your Groq API key in `.env`.
 | DELETE_SEND | delete_customer, send_email, refund_payment, export_report | never runs without approval |
 
 The full table with the reason for each tool is saved in `results/risk_classification.md`.
+
+## Approval flow
+
+When the agent picks a DELETE_SEND tool, a row with status PENDING is saved in `pending_actions`
+(`data/agent.db`) and the run pauses. A reviewer approves or rejects it, then the run continues.
+
+```
+uvicorn safety.api:app --reload
+python -m safety.agent
+```
+
+- `GET /pending-actions`
+- `POST /pending-actions/{id}/approve` runs the tool and the agent continues
+- `POST /pending-actions/{id}/reject` the agent answers "Email not sent (rejected by reviewer)"
 
 ## Tests
 
