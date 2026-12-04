@@ -2,7 +2,8 @@
 
 Course project: AI Agents + Multi-Step Workflows. Task 1 is the tool registry: one place that holds
 every tool, its schema for the LLM and whether a person must approve it. Task 2 is the agent loop that
-uses it, with three ways to stop.
+uses it, with three ways to stop. Task 3 runs tools in parallel with asyncio and lets the agent
+recover from a failing tool.
 
 ## Task 1: Tool registry
 
@@ -139,6 +140,70 @@ early and say so in a final answer, which is good behaviour, but it does not pro
 offline mode uses a scripted LLM that never gives up, and that shows the loop stops after exactly 8
 calls. The tests check all 3 stops the same way.
 
+## Task 3: Parallel execution and error recovery
+
+```
+python -m agent.parallel              with the real LLM (Groq)
+python -m agent.parallel --offline    with a scripted LLM, no key needed
+python -m agent.parallel --random     the failures are really random instead of seeded
+```
+
+```
+1. Sequential vs parallel (3 tools, 1 second each)
+Sequential: 3.0 s | Parallel: 1.0 s
+
+2. asyncio.gather(..., return_exceptions=True) when get_weather fails
+Tool 2 get_weather: caught TimeoutError('timeout') as a value, the other tools still finished
+
+3. Agent: get_weather fails at random (50%), the error goes back to the LLM
+...
+Recovery
+Tool 2 failed: timeout -> observation sent to LLM -> retry 1 succeeded
+
+4. Agent: get_weather always fails, so the retry limit of 2 stops it
+...
+Tool 2 failed: timeout -> ... -> retry 2 failed: timeout -> observation sent to LLM -> LLM answered without it
+```
+
+### Async tools (`agent/async_tools.py`)
+
+`search_company`, `get_weather` and `calculate` have async versions that `await asyncio.sleep(1)` and
+then call the Task 1 function, so the results are the same. `get_weather` also fails at random with
+`TimeoutError("timeout")` (50%, after the 1 second, like a real timeout). `execute_tool_async` uses
+the same checks as Task 1 (`check_call`), so unknown tools, wrong arguments and approval work the same.
+`send_email` has no async version and runs the normal function.
+
+### Sequential vs parallel (`agent/parallel.py`)
+
+- Sequential: `await` each tool one after the other, so the waits add up: about 3 s.
+- Parallel: `asyncio.gather(*calls, return_exceptions=True)` starts all 3 at once, so the waits overlap:
+  about 1 s.
+
+With `return_exceptions=True`, a tool that raises does not cancel the others or crash the program:
+`gather` puts the exception object in its place in the result list, and the code turns it into an
+observation.
+
+### Error as observation, and the retry limit
+
+`run_agent_async` is the Task 2 loop with two changes:
+
+1. All tool calls in one LLM reply run in parallel with `gather`.
+2. A failed call becomes an observation the LLM can read:
+
+```json
+{"ok": false, "error": "timeout", "retryable": true, "retries_left": 2}
+```
+
+The LLM then decides: retry the tool, or take another path. The system prompt tells it both are
+allowed. `RetryBook` counts the retries per tool: a call to a tool whose last call failed is a retry,
+and each tool gets at most 2. After the second failed retry the observation says `"retries_left": 0`,
+and if the LLM still calls the tool, the call is blocked without running and the observation says
+`retry limit reached`. In the demo the LLM then answers with the 15% and says the weather is missing.
+
+The demo uses seed 3, so the first `get_weather` call fails and the retry succeeds every time it is
+run. `--random` drops the seed. With the real LLM the tool numbers depend on the order in which the
+model asks for the tools.
+
 ## Decisions
 
 - **`calculate` never uses `eval`.** The expression is parsed with Python's `ast` module and only
@@ -160,6 +225,13 @@ calls. The tests check all 3 stops the same way.
 - **`temperature=0`,** so the same task gives the same steps when it is run again.
 - **The system prompt says "use calculate for every calculation",** so the 15% comes from the tool and
   not from the model's own arithmetic.
+- **The timeout is raised after the 1 second wait,** like a real timeout, so a failing tool still costs
+  its time and the parallel timing stays honest.
+- **Only unexpected exceptions (timeouts, crashes) are marked `retryable`.** A `ValueError` such as
+  division by zero is returned as a normal error, because retrying the same input gives the same error.
+- **The retry limit is checked by the code, not only by the prompt,** so an LLM that ignores the
+  instruction still cannot call a failing tool forever. MAX_ITERATIONS is still the last safety net.
+- **The LLM call runs in `asyncio.to_thread`,** so the sync Groq client does not block the event loop.
 
 ## Setup (Windows)
 
@@ -178,10 +250,12 @@ Put your Groq key in `OPENAI_API_KEY` in `.env`. Task 1 and the offline mode nee
 python -m pytest
 ```
 
-52 tests: each tool, the unsafe calculator inputs, the registry shape, the schemas, unknown tools,
+67 tests: each tool, the unsafe calculator inputs, the registry shape, the schemas, unknown tools,
 missing / extra / wrong arguments, JSON arguments, approval, and for the loop: the Zoho task, the limit,
 both terminal signals, bad tool calls, two tool calls in one reply, the messages sent back to the LLM
-and a failed LLM call. No test calls the real LLM.
+a failed LLM call, and for Task 3: the timing (with a 0.1 s delay so the tests are fast), gather with
+an exception, the retry book, recovery after one failure, giving up after 2 retries, a blocked call over
+the limit, and a crash in one of three parallel tools. No test calls the real LLM.
 
 ## Project structure
 
@@ -192,11 +266,14 @@ ai-agent/
 │   ├── registry.py     REGISTRY, get_tool_schemas, execute_tool, demo
 │   ├── llm.py          chat() with the Groq (OpenAI-compatible) API
 │   ├── loop.py         run_agent: the loop, the 3 stops, Thought / Action / Observation
+│   ├── async_tools.py  3 async tools (1 second each), get_weather fails at random
+│   ├── parallel.py     sequential vs parallel, gather, run_agent_async with retries
 │   └── scripted_llm.py scripted LLMs for the offline mode and the tests
 ├── tests/
 │   ├── test_tools.py
 │   ├── test_registry.py
-│   └── test_loop.py
+│   ├── test_loop.py
+│   └── test_parallel.py
 ├── requirements.txt
 ├── .env.example
 └── pyproject.toml
