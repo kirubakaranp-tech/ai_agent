@@ -84,23 +84,29 @@ def check_arguments(name, args):
     return None
 
 
-def execute_tool(name, args, approved=False):
+def check_call(name, args, approved=False):
     if name not in REGISTRY:
-        return error("unknown tool", tool=name, available=list(REGISTRY))
+        return None, error("unknown tool", tool=name, available=list(REGISTRY))
     if isinstance(args, str):
         try:
             args = json.loads(args or "{}")
         except json.JSONDecodeError:
-            return error(f"arguments for {name} are not valid JSON")
+            return None, error(f"arguments for {name} are not valid JSON")
     if not isinstance(args, dict):
-        return error(f"arguments for {name} must be an object")
+        return None, error(f"arguments for {name} must be an object")
 
     problem = check_arguments(name, args)
     if problem:
-        return error(problem)
+        return None, error(problem)
     if REGISTRY[name]["requires_approval"] and not approved:
-        return error("approval required", needs_approval=True, tool=name, args=args)
+        return None, error("approval required", needs_approval=True, tool=name, args=args)
+    return args, None
 
+
+def execute_tool(name, args, approved=False):
+    args, problem = check_call(name, args, approved)
+    if problem:
+        return problem
     try:
         return {"ok": True, "result": REGISTRY[name]["fn"](**args)}
     except ValueError as problem:
