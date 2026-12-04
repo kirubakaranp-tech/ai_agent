@@ -1,7 +1,8 @@
 # AI agent with a tool registry
 
-Course project: AI Agents + Multi-Step Workflows. This first part is the tool registry the agent loop
-will use: one place that holds every tool, its schema for the LLM and whether a person must approve it.
+Course project: AI Agents + Multi-Step Workflows. Task 1 is the tool registry: one place that holds
+every tool, its schema for the LLM and whether a person must approve it. Task 2 is the agent loop that
+uses it, with three ways to stop.
 
 ## Task 1: Tool registry
 
@@ -35,12 +36,13 @@ entry here; the schema list and the checks follow from it.
 
 | Tool | What it does | Approval |
 |---|---|---|
-| `search_company(name)` | Mock: facts about 3 made-up companies (Acme Analytics, Northwind Software, Globex Logistics). Finds by part of the name. | no |
+| `search_company(name)` | Mock: facts about 3 made-up companies (Acme Analytics, Northwind Software, Globex Logistics) and a mock Zoho entry with 18,000 employees for Task 2. Finds by part of the name. | no |
 | `get_weather(city)` | Mock: weather for Chennai, Bengaluru, Mumbai, Delhi and London | no |
 | `calculate(expression)` | Safe calculator: numbers, brackets and `+ - * / // % **` only | no |
 | `send_email(to, body)` | Mock: checks the address and saves the email in a list; nothing is really sent | yes |
 
-The mock data uses made-up companies, so nobody can mistake it for real company facts. Every mock
+The mock data uses made-up companies, so nobody can mistake it for real company facts. Zoho is a real
+company, but its entry is mock data as the task asks; the 18,000 is not a real figure. Every mock
 result says `"source": "mock data"`.
 
 ### get_tool_schemas()
@@ -69,6 +71,74 @@ Checks in this order and stops at the first problem:
 It always returns `{"ok": True, "result": ...}` or `{"ok": False, "error": "..."}` and never raises,
 so a bad tool call from the LLM cannot crash the agent loop; the error goes back to the LLM instead.
 
+## Task 2: Agent loop and stopping conditions
+
+```
+python -m agent.loop              runs the 3 tasks with the real LLM (Groq)
+python -m agent.loop zoho         runs one task
+python -m agent.loop --offline    the same 3 tasks with a scripted LLM, no key needed
+```
+
+```
+Step 1
+  Thought: I need the employee count of Zoho first.
+  Action: search_company('Zoho')
+  Observation: {name: Zoho Corporation, industry: Business software, headquarters: Chennai, employees: 18000}
+Step 2
+  Thought: Zoho has the employee count now; I will calculate 15% of it.
+  Action: calculate('18000*0.15')
+  Observation: 2700
+Final answer: 15% of Zoho's employees is 2700.
+
+Summary
+Step 1: Action search_company('Zoho') -> {name: Zoho Corporation, ..., employees: 18000}
+Step 2: Action calculate('18000*0.15') -> 2700
+Final answer: 15% of Zoho's employees is 2700.
+```
+
+### The loop (`agent/loop.py`, `run_agent`)
+
+```
+while iterations < MAX_ITERATIONS:
+    response = llm(messages, tool schemas)
+    no tool call      -> final answer, stop
+    for each tool call:
+        parse the JSON arguments
+        observation = execute_tool(name, args)
+        print Thought / Action / Observation
+        append the observation to messages (role "tool", same tool_call_id)
+        terminal signal -> stop
+stop safely: MAX_ITERATIONS reached
+```
+
+The LLM uses native function calling (the schemas from Task 1), so "parse" means reading the tool name
+and the JSON arguments from the reply. The Thought is the short sentence the system prompt asks for
+before each tool call; if the model leaves it empty, its reasoning text is used instead.
+
+### Three stopping conditions
+
+| Stop | When | Status |
+|---|---|---|
+| Final answer | The LLM replies without a tool call | `final_answer` |
+| Limit | 8 LLM calls (`MAX_ITERATIONS`) without a final answer | `max_iterations` |
+| Terminal signal | A tool result says the loop must not go on: `send_email` waiting for approval, or any tool returning `{"terminal": True}` | `terminal_signal` |
+
+`run_agent` returns the status, the reason, every step and the number of LLM calls, so the caller
+always knows why the agent stopped.
+
+### The 3 test tasks
+
+| Task | Expected stop |
+|---|---|
+| `zoho`: Find the size of company Zoho (mock) and calculate 15% of its employee count | final answer: 2700 |
+| `stuck`: Check the weather in Chennai again and again until it reaches 40°C | the limit of 8 |
+| `approval`: Get the weather in Chennai and email it to priya@example.com | terminal signal: approval required |
+
+The mock weather is always 31°C, so the `stuck` task can never be finished. A real LLM may still stop
+early and say so in a final answer, which is good behaviour, but it does not prove the limit. The
+offline mode uses a scripted LLM that never gives up, and that shows the loop stops after exactly 8
+calls. The tests check all 3 stops the same way.
+
 ## Decisions
 
 - **`calculate` never uses `eval`.** The expression is parsed with Python's `ast` module and only
@@ -81,6 +151,15 @@ so a bad tool call from the LLM cannot crash the agent loop; the error goes back
   argument, and the LLM gets a clear message it can fix.
 - **Extra arguments are rejected:** an LLM that invents an argument (`units`) learns it is not
   supported instead of having it silently ignored.
+- **The limit counts LLM calls,** not tool calls, because each LLM call costs time and money. One reply
+  with two tool calls is one iteration with two steps.
+- **Bad tool calls do not stop the loop:** an unknown tool or broken JSON arguments become an
+  observation, so the LLM can correct itself on the next step. Only the 3 conditions above stop it.
+- **Approval stops the loop instead of waiting inside it,** so the agent never blocks while holding a
+  half-finished task; the caller can ask a person and start again.
+- **`temperature=0`,** so the same task gives the same steps when it is run again.
+- **The system prompt says "use calculate for every calculation",** so the 15% comes from the tool and
+  not from the model's own arithmetic.
 
 ## Setup (Windows)
 
@@ -88,7 +167,10 @@ so a bad tool call from the LLM cannot crash the agent loop; the error goes back
 python -m venv .venv
 .venv\Scripts\activate
 python -m pip install -r requirements.txt
+copy .env.example .env
 ```
+
+Put your Groq key in `OPENAI_API_KEY` in `.env`. Task 1 and the offline mode need no key.
 
 ## Tests
 
@@ -96,8 +178,10 @@ python -m pip install -r requirements.txt
 python -m pytest
 ```
 
-36 tests: each tool, the unsafe calculator inputs, the registry shape, the schemas, unknown tools,
-missing / extra / wrong arguments, JSON arguments, approval and the demo output.
+52 tests: each tool, the unsafe calculator inputs, the registry shape, the schemas, unknown tools,
+missing / extra / wrong arguments, JSON arguments, approval, and for the loop: the Zoho task, the limit,
+both terminal signals, bad tool calls, two tool calls in one reply, the messages sent back to the LLM
+and a failed LLM call. No test calls the real LLM.
 
 ## Project structure
 
@@ -105,10 +189,15 @@ missing / extra / wrong arguments, JSON arguments, approval and the demo output.
 ai-agent/
 ├── agent/
 │   ├── tools.py        the 4 tools (3 mocks and a safe calculator)
-│   └── registry.py     REGISTRY, get_tool_schemas, execute_tool, demo
+│   ├── registry.py     REGISTRY, get_tool_schemas, execute_tool, demo
+│   ├── llm.py          chat() with the Groq (OpenAI-compatible) API
+│   ├── loop.py         run_agent: the loop, the 3 stops, Thought / Action / Observation
+│   └── scripted_llm.py scripted LLMs for the offline mode and the tests
 ├── tests/
 │   ├── test_tools.py
-│   └── test_registry.py
+│   ├── test_registry.py
+│   └── test_loop.py
 ├── requirements.txt
+├── .env.example
 └── pyproject.toml
 ```
