@@ -1,8 +1,9 @@
 from fastapi import FastAPI, HTTPException
 
 from agent.llm import ask_llm
-from safety import pending
+from safety import pending, rate_limit
 from safety.agent import resume_run
+from safety.injection import run_research_agent
 from safety.registry import execute_tool
 
 app = FastAPI(title="Pending action approval")
@@ -39,3 +40,15 @@ def reject(action_id: int):
     pending.decide(action_id, "REJECTED", None)
     run = resume_run(pending.get_action(action_id), llm)
     return {"id": action_id, "status": "REJECTED", "run": run}
+
+
+@app.post("/runs")
+def create_run(body: dict):
+    user_id = body.get("user_id", "anonymous")
+    limit = rate_limit.check_and_record(user_id)
+    if not limit["allowed"]:
+        raise HTTPException(status_code=429,
+                            detail=f"Too Many Requests: at most {rate_limit.MAX_RUNS} runs per user per hour",
+                            headers={"Retry-After": str(limit["retry_after"])})
+    result = run_research_agent(body.get("task", ""), llm)
+    return {"user_id": user_id, "run_number": limit["used"], "answer": result["answer"]}

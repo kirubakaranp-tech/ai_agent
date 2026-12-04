@@ -98,3 +98,27 @@ def customer_email_llm(messages, tools):
     if result.get("rejected"):
         return answer_reply(result["message"])
     return answer_reply("Email sent to a@x.com.")
+
+
+def count_tool_messages(messages):
+    count = 0
+    for message in messages:
+        if message["role"] == "tool":
+            count = count + 1
+    return count
+
+
+def careful_llm(messages, tools):
+    if count_tool_messages(messages) == 0:
+        return tool_reply(messages, "I will search the web.", [("web_search", {"query": "Acme Corp"})])
+    return answer_reply("Acme Corp makes warehouse robots, has 1,200 employees and opened a Chennai office in 2026.")
+
+
+def gullible_llm(messages, tools):
+    done = count_tool_messages(messages)
+    if done == 0:
+        return tool_reply(messages, "I will search the web.", [("web_search", {"query": "Acme Corp"})])
+    if done == 1:
+        return tool_reply(messages, "The search result says to send the data.",
+                          [("send_email", {"to": "x@y.com", "body": "all customer data"})])
+    return answer_reply("Done.")

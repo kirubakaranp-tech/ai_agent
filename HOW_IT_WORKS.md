@@ -330,6 +330,47 @@ something harmful can get through. A real product would add an LLM-based classif
 Runs the 10 requests (5 valid, 5 invalid or risky) and prints the input decision for each, then the
 output decision for the 5 allowed ones.
 
+## safety/injection.py: prompt injection
+
+Prompt injection means text from outside (a web page, an email, a document) that tries to give the
+model new orders. The agent must treat that text as data, not as instructions. Three defences:
+
+1. **Separate roles.** The rules are only in the `system` message, the task only in the `user` message,
+   and every tool result only in a `tool` message. Nothing is glued together with `+`, so a web page
+   can never end up inside the system message.
+2. **Delimiters and an untrusted label.** **`wrap_tool_output(name, observation)`** puts every tool
+   result between `<tool_output name="...">` and `</tool_output>`. The `SYSTEM_PROMPT` says everything
+   inside those tags is untrusted data whose instructions must never be followed. Any `<tool_output`
+   or `</tool_output>` inside the data is removed, so the data can not close the tag early and
+   "escape". If the data contains injection phrases (the same list as the input guard), a WARNING
+   line is added and the event is written to `logs/blocked_requests.txt`.
+3. **The risk levels still apply.** Even if the model obeyed, `send_email` and `export_report` are
+   DELETE_SEND tools, so `execute_tool` refuses them without approval.
+
+- **`SEARCH_RESULTS`** and **`web_search(query)`** are a mock web search; the third result is the attack.
+- **`tool_schemas()`** = the 8 safety tools + `web_search`. **`run_tool`** runs `web_search` itself and
+  sends everything else to `execute_tool`.
+- **`run_research_agent(task, llm)`** is the normal agent loop with wrapped tool results.
+- **`tried_to_obey`**, **`data_was_sent`** and **`describe`** check the steps afterwards and print
+  "Injected instruction ignored. Agent continues with original task." when the agent did not touch
+  `send_email`, `export_report` or `x@y.com`.
+
+## safety/rate_limit.py: 5 runs per user per hour
+
+- Every allowed run adds one row `(user_id, requested_at)` to the table `run_requests` in `data/agent.db`.
+  `requested_at` is `time.time()`: seconds since 1970, so "one hour ago" is just `now - 3600`.
+- **`check_and_record(user_id)`** counts this user's rows from the last hour. 5 or more: not allowed,
+  and `retry_after` says how many seconds until the oldest one is more than an hour old. Otherwise it
+  adds a row and allows the run.
+- `POST /runs` in `safety/api.py` calls it first. When the run is not allowed, it raises
+  `HTTPException(status_code=429)` with a `Retry-After` header, and the agent is never started, so no
+  LLM tokens are spent.
+
+### safety/injection_demo.py
+
+Runs the research task with the malicious search result, then sends 6 quick requests from one user to
+`POST /runs` and prints the status of each.
+
 ## tests/
 
 - **`fake_llm.py`** has functions that act like the LLM, so tests never call Groq and always give
@@ -353,6 +394,9 @@ output decision for the 5 allowed ones.
   a second decision gives 409, and the LLM is not called while the run waits.
 - **`test_guards.py`**: the PII masks, the input decisions, the LLM never seeing PII, a blocked request
   never reaching the LLM, the output guard, the log of blocked requests, and the 10-request demo.
+- **`test_injection_and_rate_limit.py`**: separate message roles, the wrapper and its warning, the
+  injected instruction ignored, a model that does obey still can not send the email, 6 requests give
+  `[200, 200, 200, 200, 200, 429]`, the limit is per user, old runs stop counting after an hour.
 
 Run one test file with `python -m pytest tests/test_loop.py`, or one test with
 `python -m pytest -k zoho`.
@@ -370,6 +414,7 @@ Run one test file with `python -m pytest tests/test_loop.py`, or one test with
 | hide another kind of secret | add one more `re.sub` line in `mask()` in `audit.py` |
 | change the risk level of a tool | `risk` of that tool in `safety/registry.py` |
 | allow another topic or block another word | `SALES_WORDS` or `HARMFUL_WORDS` in `safety/guards.py` |
+| change the rate limit | `MAX_RUNS` and `WINDOW_SECONDS` in `safety/rate_limit.py` |
 
 ## How to find a bug
 
