@@ -1,4 +1,5 @@
 import os
+from types import SimpleNamespace
 
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -25,4 +26,11 @@ def chat(messages, tools):
         tool_choice="auto",
         temperature=0,
     )
-    return response.choices[0].message
+    message = response.choices[0].message
+    usage = getattr(response, "usage", None)
+    return SimpleNamespace(
+        content=message.content,
+        tool_calls=message.tool_calls,
+        reasoning=getattr(message, "reasoning", None),
+        tokens=usage.total_tokens if usage else None,
+    )
