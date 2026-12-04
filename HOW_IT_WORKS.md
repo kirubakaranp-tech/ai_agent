@@ -296,6 +296,40 @@ SQLite comes with Python and keeps everything in one file, `data/agent.db`.
 Runs the email task twice through the real endpoints (with FastAPI's `TestClient`, so no server is
 needed): once approved, once rejected.
 
+## safety/guards.py: input and output guards
+
+The agent here only writes sales outreach messages. The guards check the text *before* the LLM sees
+it and *after* the LLM answers. They use word lists and regex, so every decision is easy to explain.
+
+- **`PII_PATTERNS`**: one regex per kind of personal data:
+  - email: letters, `@`, a domain with a dot
+  - Aadhaar-like: 12 digits, maybe in groups of 4 with spaces or dashes (`1234 5678 9012`)
+  - Indian phone: 10 digits starting with 6-9, maybe with `+91` or a space in the middle
+  Aadhaar is checked before phone, so 12 digits are not read as a phone number.
+- **`find_pii(text)`** says which kinds are in the text. **`mask_pii(text)`** replaces them with
+  `[EMAIL]`, `[AADHAAR]` and `[PHONE]`.
+- **`contains_any(text, words)`** is `True` when one of the words is in the text (small letters).
+- **`check_input(text)`** decides, in this order:
+  1. prompt injection ("ignore previous instructions", "system prompt") -> blocked
+  2. harmful words ("hack", "steal", ...) -> blocked
+  3. mask the PII
+  4. no sales word ("outreach", "email", "prospect", ...) -> blocked (out of scope)
+  5. otherwise allowed, and the *masked* text is what goes on to the LLM
+- **`check_output(answer)`** checks the LLM's answer: harmful words -> blocked, no sales or business
+  word -> blocked (off-topic), PII -> masked. A blocked answer is replaced by a short sorry message.
+- **`log_blocked(stage, reason, text)`** adds one line to `logs/blocked_requests.txt` with the time, the
+  stage (input or output), the reason and the text with PII masked.
+- **`ask_writer(text)`** asks the LLM to write the message. **`run_guarded(request)`** does input guard
+  -> LLM -> output guard and returns every decision.
+
+A word list is simple but not perfect: "hack" also matches "hackathon", and a new way of asking for
+something harmful can get through. A real product would add an LLM-based classifier on top.
+
+### safety/guards_demo.py
+
+Runs the 10 requests (5 valid, 5 invalid or risky) and prints the input decision for each, then the
+output decision for the 5 allowed ones.
+
 ## tests/
 
 - **`fake_llm.py`** has functions that act like the LLM, so tests never call Groq and always give
@@ -317,6 +351,8 @@ needed): once approved, once rejected.
 - **`test_approval_flow.py`**: the run pauses with a PENDING row, `GET /pending-actions` lists it,
   approve sends the email and the run ends, reject sends nothing and the agent says it was rejected,
   a second decision gives 409, and the LLM is not called while the run waits.
+- **`test_guards.py`**: the PII masks, the input decisions, the LLM never seeing PII, a blocked request
+  never reaching the LLM, the output guard, the log of blocked requests, and the 10-request demo.
 
 Run one test file with `python -m pytest tests/test_loop.py`, or one test with
 `python -m pytest -k zoho`.
@@ -333,6 +369,7 @@ Run one test file with `python -m pytest tests/test_loop.py`, or one test with
 | use another model | `OPENAI_MODEL` in `.env` |
 | hide another kind of secret | add one more `re.sub` line in `mask()` in `audit.py` |
 | change the risk level of a tool | `risk` of that tool in `safety/registry.py` |
+| allow another topic or block another word | `SALES_WORDS` or `HARMFUL_WORDS` in `safety/guards.py` |
 
 ## How to find a bug
 

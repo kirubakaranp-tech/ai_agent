@@ -21,6 +21,7 @@ Add your Groq API key in `.env`.
 - Task 4 - Audit log: `python -m agent.audit_demo`
 - Risk levels: `python -m safety.registry`
 - Approval flow: `python -m safety.approval_demo`
+- Input and output guards: `python -m safety.guards_demo`
 
 ## Risk levels
 
@@ -45,6 +46,14 @@ python -m safety.agent
 - `GET /pending-actions`
 - `POST /pending-actions/{id}/approve` runs the tool and the agent continues
 - `POST /pending-actions/{id}/reject` the agent answers "Email not sent (rejected by reviewer)"
+
+## Guards
+
+- Input guard: only sales outreach requests are allowed. Jokes, weather and other topics are blocked,
+  and so are harmful requests and prompt injection.
+- PII (email, phone, Aadhaar-like numbers) is masked before the text goes to the LLM.
+- Output guard: the answer is checked for PII, harmful words and off-topic text.
+- Every blocked request is logged in `logs/blocked_requests.txt`.
 
 ## Tests
 
