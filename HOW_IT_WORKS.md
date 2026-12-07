@@ -71,14 +71,14 @@ answer goes to the fallback agent. `evaluate()` routes the 9 test requests and c
 If prompt v1 is below 90%, the fixed prompt v2 is used. v2 explains each label and gives examples.
 
 **orchestrator.py** - `make_plan()` makes 3 steps: research, writing and review. `run_orchestrator()`
-gives each step to a sub-agent. `context_for()` builds only what that step needs: the company name for
-research, the research notes for writing, and the notes plus the draft for review. No sub-agent sees
-the full history. `build_brief()` puts the plan and all outputs together and saves them in `results/`.
+gives each step to a sub-agent with only what it needs: the company name for research, the research
+notes for writing, and the notes plus the draft for review. No sub-agent sees the full history.
+At the end it puts the plan and all outputs into one brief and saves it in `results/`.
 
-**parallel_agents.py** - 3 mock sub-agents (news, products, leadership) each wait 3 seconds.
-`run_together()` runs them with `asyncio.gather()`, so it takes 3 seconds instead of 9.
-`aggregate()` makes one summary with an LLM call. A failed sub-agent is marked as MISSING, the summary
-is still made and says what is missing. Every sub-agent output is saved with `log_step()`.
+**parallel_agents.py** - one mock sub-agent function is used for news, products and leadership, and
+each waits 3 seconds. With `asyncio.gather()` the 3 run together: 3 seconds instead of 9. One LLM call
+makes the summary. A failed sub-agent is marked MISSING and the summary says what is missing.
+Every sub-agent output is saved with `log_step()`.
 
 ## tests/
 

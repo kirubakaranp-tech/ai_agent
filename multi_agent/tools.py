@@ -3,58 +3,37 @@ NEWS = [
     {"title": "Acme launches a smaller warehouse robot", "date": "2026-10-02"},
     {"title": "Globex signs a deal with three retail chains", "date": "2026-09-15"},
 ]
-
 TEMPLATES = {
     "follow-up": "Hi {name},\nThank you for your time last week. I wanted to follow up on ...\nBest regards",
     "cold": "Hi {name},\nI am reaching out because ...\nWould you have 15 minutes next week?\nBest regards",
-    "thank-you": "Hi {name},\nThank you for ...\nBest regards",
 }
-
-TICKETS = [
-    {"id": "T-001", "customer": "Priya Raman", "status": "open"},
-    {"id": "T-002", "customer": "Arun Kumar", "status": "closed"},
-    {"id": "T-003", "customer": "Meena Das", "status": "open"},
-    {"id": "T-004", "customer": "Priya Raman", "status": "open"},
-    {"id": "T-005", "customer": "Arun Kumar", "status": "closed"},
-]
-
-CUSTOMERS = {
-    "priya raman": {"name": "Priya Raman", "phone": "9876543210", "city": "Chennai"},
-    "arun kumar": {"name": "Arun Kumar", "phone": "9123456780", "city": "Pune"},
-}
+TICKETS = {"T-001": "open", "T-002": "closed", "T-003": "open", "T-004": "open", "T-005": "closed"}
+CUSTOMERS = {"priya raman": {"name": "Priya Raman", "phone": "9876543210", "city": "Chennai"}}
 
 
 def web_search(query):
-    words = query.lower().split()
     found = []
     for item in NEWS:
-        for word in words:
-            if word in item["title"].lower():
-                found.append(item)
-                break
+        if query.lower().split()[0] in item["title"].lower():
+            found.append(item)
     return found
 
 
 def get_template(kind):
-    if kind not in TEMPLATES:
-        return {"error": f"no template called {kind}. Use one of: {', '.join(TEMPLATES)}"}
-    return {"kind": kind, "template": TEMPLATES[kind]}
+    return TEMPLATES.get(kind, f"no template called {kind}, use follow-up or cold")
 
 
 def count_words(text):
-    return {"words": len(text.split())}
+    return len(text.split())
 
 
 def count_tickets(status):
     count = 0
-    for ticket in TICKETS:
-        if ticket["status"] == status.lower():
+    for ticket_status in TICKETS.values():
+        if ticket_status == status.lower():
             count = count + 1
-    return {"status": status, "count": count}
+    return count
 
 
 def get_customer(name):
-    key = name.strip().lower()
-    if key not in CUSTOMERS:
-        return {"error": f"no customer called {name}"}
-    return CUSTOMERS[key]
+    return CUSTOMERS.get(name.strip().lower(), f"no customer called {name}")
