@@ -70,6 +70,11 @@ its own system prompt and only its own tools. `run_specialist()` runs one of the
 answer goes to the fallback agent. `evaluate()` routes the 9 test requests and counts the correct ones.
 If prompt v1 is below 90%, the fixed prompt v2 is used. v2 explains each label and gives examples.
 
+**orchestrator.py** - `make_plan()` makes 3 steps: research, writing and review. `run_orchestrator()`
+gives each step to a sub-agent. `context_for()` builds only what that step needs: the company name for
+research, the research notes for writing, and the notes plus the draft for review. No sub-agent sees
+the full history. `build_brief()` puts the plan and all outputs together and saves them in `results/`.
+
 ## tests/
 
 `fake_llm.py` gives fixed LLM answers, so tests never call Groq. There is one test file for each part.

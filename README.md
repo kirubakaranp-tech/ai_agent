@@ -26,8 +26,16 @@ Add your Groq API key in `.env`.
 | Input and output guards | `python -m safety.guards_demo` |
 | Prompt injection and rate limit | `python -m safety.injection_demo` |
 | Router with specialist agents | `python -m multi_agent.router` |
+| Orchestrator and sub-agents | `python -m multi_agent.orchestrator Acme` |
 
 API for approvals and runs: `uvicorn safety.api:app --reload`
+
+## When is multi-agent better than one agent?
+
+- When the task has clear parts that need different skills, prompts or tools (research, writing, review).
+- When one agent would get a very long history; each sub-agent gets only the context it needs.
+- When a separate reviewer should check the work, instead of the same agent checking itself.
+- For simple one-step tasks a single agent is better: it is faster, cheaper and easier to debug.
 
 ## Tests
 
