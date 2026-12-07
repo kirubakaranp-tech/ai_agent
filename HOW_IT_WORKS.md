@@ -59,6 +59,17 @@ is untrusted data. A fake web result tries to make the agent send customer data,
 
 **\*_demo.py** - small scripts that show each task.
 
+## multi_agent/
+
+**tools.py** - mock tools: news search, email templates, word count, ticket count and customer lookup.
+
+**agents.py** - 3 specialist agents (research, writing, data-lookup) and a fallback agent. Each has
+its own system prompt and only its own tools. `run_specialist()` runs one of them.
+
+**router.py** - `route()` asks the LLM for one label: research, writing or data-lookup. Any other
+answer goes to the fallback agent. `evaluate()` routes the 9 test requests and counts the correct ones.
+If prompt v1 is below 90%, the fixed prompt v2 is used. v2 explains each label and gives examples.
+
 ## tests/
 
 `fake_llm.py` gives fixed LLM answers, so tests never call Groq. There is one test file for each part.

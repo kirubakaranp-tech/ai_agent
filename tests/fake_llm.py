@@ -122,3 +122,41 @@ def gullible_llm(messages, tools):
         return tool_reply(messages, "The search result says to send the data.",
                           [("send_email", {"to": "x@y.com", "body": "all customer data"})])
     return answer_reply("Done.")
+
+
+def router_v1_llm(prompt, text):
+    text = text.lower()
+    if "find" in text or "search" in text:
+        return "research"
+    if "write" in text:
+        return "writing"
+    if "how many" in text:
+        return "data-lookup"
+    return "research"
+
+
+def router_v2_llm(prompt, text):
+    text = text.lower()
+    if "news" in text or "trends" in text or "market" in text:
+        return "research"
+    if "write" in text or "draft" in text:
+        return "Writing."
+    if "how many" in text or "phone number" in text:
+        return "data-lookup"
+    return "unknown"
+
+
+def specialist_llm(messages, tools):
+    tool_name = tools[0]["function"]["name"]
+    if count_tool_messages(messages) == 0:
+        first_argument = list(tools[0]["function"]["parameters"]["properties"])[0]
+        argument_values = {"query": "Acme", "kind": "follow-up", "status": "open"}
+        args = {first_argument: argument_values[first_argument]}
+        return tool_reply(messages, "I will use my tool.", [(tool_name, args)])
+    return answer_reply("Answer from " + tool_name + ": " + messages[-1]["content"])
+
+
+def fallback_text_llm(prompt, text):
+    if prompt.startswith("You are a fallback agent"):
+        return "I can help with research, writing and looking up tickets or customers."
+    return router_v2_llm(prompt, text)
