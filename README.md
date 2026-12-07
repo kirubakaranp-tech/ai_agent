@@ -27,6 +27,7 @@ Add your Groq API key in `.env`.
 | Prompt injection and rate limit | `python -m safety.injection_demo` |
 | Router with specialist agents | `python -m multi_agent.router` |
 | Orchestrator and sub-agents | `python -m multi_agent.orchestrator Acme` |
+| Parallel sub-agents | `python -m multi_agent.parallel_agents` |
 
 API for approvals and runs: `uvicorn safety.api:app --reload`
 

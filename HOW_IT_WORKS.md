@@ -75,6 +75,11 @@ gives each step to a sub-agent. `context_for()` builds only what that step needs
 research, the research notes for writing, and the notes plus the draft for review. No sub-agent sees
 the full history. `build_brief()` puts the plan and all outputs together and saves them in `results/`.
 
+**parallel_agents.py** - 3 mock sub-agents (news, products, leadership) each wait 3 seconds.
+`run_together()` runs them with `asyncio.gather()`, so it takes 3 seconds instead of 9.
+`aggregate()` makes one summary with an LLM call. A failed sub-agent is marked as MISSING, the summary
+is still made and says what is missing. Every sub-agent output is saved with `log_step()`.
+
 ## tests/
 
 `fake_llm.py` gives fixed LLM answers, so tests never call Groq. There is one test file for each part.
